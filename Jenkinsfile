@@ -11,6 +11,16 @@ pipeline {
             }
         }
 
+
+stage('Inspect Dockerfiles') {
+    steps {
+        sh '''
+            pwd
+            find . -maxdepth 4 -type f -iname "Dockerfile*"
+        '''
+    }
+}
+        
         stage('Build Backend') {
             steps {
                 sh '''
