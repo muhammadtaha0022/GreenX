@@ -31,10 +31,20 @@ pipeline {
             }
         }
 
-        stage('SonarQube Analysis') {
-            steps {
-                echo 'SonarQube configuration will be added here.'
-            }
+       
+stage('SonarQube Analysis') {
+    steps {
+        withSonarQubeEnv('SonarQube') {
+            sh '''
+                $SCANNER_HOME/bin/sonar-scanner \
+                -Dsonar.projectKey=GreenX \
+                -Dsonar.projectName=GreenX \
+                -Dsonar.sources=GreenX_DCS_Assesment_Tool_Backend,greenX-assessment-tool-frontend/src \
+                -Dsonar.exclusions=**/node_modules/**,**/build/**,**/__pycache__/**
+            '''
         }
+    }
+}
+
     }
 }
