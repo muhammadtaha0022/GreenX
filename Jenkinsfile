@@ -18,7 +18,6 @@ pipeline {
         SCANNER_HOME = tool 'sonar-scanner'
         DOCKER_BUILDKIT = '1'
 
-        NVD_API_KEY = credentials('nvd-api-key')
         DOCKERHUB = credentials('dockerhubcred')
     }
 
