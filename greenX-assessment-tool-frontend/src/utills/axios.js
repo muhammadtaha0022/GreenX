@@ -1,1 +1,1 @@
-export const baseUrl = "http://192.168.10.76:8000";
+export const baseUrl = "http://54.234.134.239:8000";
