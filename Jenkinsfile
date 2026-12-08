@@ -11,15 +11,25 @@ pipeline {
             }
         }
 
-
-stage('Inspect Dockerfiles') {
+stage('Inspect Repository') {
     steps {
         sh '''
-            pwd
-            find . -maxdepth 4 -type f -iname "Dockerfile*"
+            echo "Repository folders:"
+            ls -la
+
+            echo "Repository files:"
+            find . -maxdepth 4 -type f | sort | head -100
         '''
     }
 }
+        stage('Inspect Dockerfiles') {
+            steps {
+                sh '''
+                    pwd
+                    find . -maxdepth 4 -type f -iname "Dockerfile*"
+                '''
+            }
+        }
         
         stage('Build Backend') {
             steps {
