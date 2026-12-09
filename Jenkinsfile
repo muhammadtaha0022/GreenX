@@ -1,43 +1,56 @@
-
 pipeline {
     agent any
 
     environment {
-        DOCKER_BUILDKIT = '1'
+        // Credentials
+        DOCKERHUB_CREDENTIALS = credentials('dockerhubcred')
+        SONAR_TOKEN = credentials('sonarqube-token')
+
+        // Docker Images
+        BACKEND_IMAGE = 'tahadevelopers/greenx-backend'
+        FRONTEND_IMAGE = 'tahadevelopers/greenx-frontend'
+
+        // SonarQube
         SCANNER_HOME = tool 'sonar-scanner'
+        SONAR_HOST_URL = 'http://54.234.134.239:9000'
+        SONAR_PROJECT_KEY = 'GreenX'
+
+        // Reports
+        TRIVY_TEMPLATE_HOST = '/opt/trivy-templates'
+        JENKINS_WORKSPACE_HOST = '/var/lib/docker/volumes/jenkins_home/_data/workspace/GreenX-CI'
+
+        // Email
+        EMAIL_TO = 'itfati07@gmail.com'
+
+        DOCKER_BUILDKIT = '1'
     }
 
     stages {
 
+        // 1. Git Checkout
         stage('Git Checkout') {
             steps {
                 checkout scm
             }
         }
 
+        // 2. Verify Docker
         stage('Verify Docker') {
             steps {
-                sh 'docker --version'
-                sh 'docker info'
-            }
-        }
-
-        stage('Docker Build') {
-            steps {
                 sh '''
-                    docker build -t tahadevelopers/greenx-backend:${BUILD_NUMBER} ./GreenX_DCS_Assesment_Tool_Backend
-
-                    docker build -t tahadevelopers/greenx-frontend:${BUILD_NUMBER} ./greenX-assessment-tool-frontend
+                    docker --version
+                    docker info
                 '''
             }
         }
 
+        // 3. SonarQube Analysis
         stage('SonarQube Analysis') {
             steps {
                 withSonarQubeEnv('SonarQube') {
                     sh '''
                         $SCANNER_HOME/bin/sonar-scanner \
-                        -Dsonar.projectKey=GreenX \
+                        -Dsonar.projectKey=$SONAR_PROJECT_KEY \
                         -Dsonar.projectName=GreenX \
                         -Dsonar.sources=GreenX_DCS_Assesment_Tool_Backend,greenX-assessment-tool-frontend/src \
                         -Dsonar.exclusions=**/node_modules/**,**/build/**,**/__pycache__/**
@@ -46,28 +59,67 @@ pipeline {
             }
         }
 
+        // 4. Docker Build
+        stage('Docker Build') {
+            steps {
+                sh '''
+                    docker build -t $BACKEND_IMAGE:$BUILD_NUMBER ./GreenX_DCS_Assesment_Tool_Backend
 
+                    docker build -t $FRONTEND_IMAGE:$BUILD_NUMBER ./greenX-assessment-tool-frontend
+                '''
+            }
+        }
 
+        // 5. Trivy Image Scan
+        stage('Trivy Image Scan') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        -v trivy-cache:/root/.cache/ \
+                        -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
+                        -v "$JENKINS_WORKSPACE_HOST:/reports" \
+                        aquasec/trivy:latest image \
+                        --format template \
+                        --template "@/templates/html.tpl" \
+                        --output /reports/trivy-backend.html \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 0 \
+                        $BACKEND_IMAGE:$BUILD_NUMBER
 
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        -v trivy-cache:/root/.cache/ \
+                        -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
+                        -v "$JENKINS_WORKSPACE_HOST:/reports" \
+                        aquasec/trivy:latest image \
+                        --format template \
+                        --template "@/templates/html.tpl" \
+                        --output /reports/trivy-frontend.html \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 0 \
+                        $FRONTEND_IMAGE:$BUILD_NUMBER
+                '''
+            }
+        }
+
+        // 6. SonarQube HTML Report
         stage('SonarQube HTML Report') {
-    steps {
-        withCredentials([
-            string(
-                credentialsId: 'sonarqube-token',
-                variable: 'SONAR_TOKEN'
-            )
-        ]) {
-            sh '''
-                curl --fail --silent --show-error \
-                    -u "$SONAR_TOKEN:" \
-                    "http://54.234.134.239:9000/api/measures/component?component=GreenX&metricKeys=bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density,ncloc" \
-                    -o sonar-report.json
+            steps {
+                sh '''
+                    curl --fail --silent --show-error \
+                        -u "$SONAR_TOKEN:" \
+                        --get "$SONAR_HOST_URL/api/measures/component" \
+                        --data-urlencode "component=$SONAR_PROJECT_KEY" \
+                        --data-urlencode "metricKeys=bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density,ncloc" \
+                        -o sonar-report.json
 
-                python3 - <<'PY'
+                    python3 - <<'PY'
 import json
 from html import escape
 
 data = json.load(open("sonar-report.json"))
+
 measures = {
     item["metric"]: item.get("value", "N/A")
     for item in data["component"]["measures"]
@@ -110,136 +162,99 @@ th {{background:#243447;color:white}}
 with open("sonarqube-report.html", "w") as file:
     file.write(report)
 PY
-            '''
+                '''
+            }
+        }
+
+        // 7. Docker Push
+        stage('Docker Push') {
+            steps {
+                sh '''
+                    set +x
+
+                    trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
+                    echo "$DOCKERHUB_CREDENTIALS_PSW" | \
+                    docker login \
+                        -u "$DOCKERHUB_CREDENTIALS_USR" \
+                        --password-stdin
+
+                    docker push $BACKEND_IMAGE:$BUILD_NUMBER
+
+                    docker push $FRONTEND_IMAGE:$BUILD_NUMBER
+                '''
+            }
+        }
+
+        // 8. Manual Approval
+        stage('Manual Approval') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    input(
+                        message: 'Do you approve GreenX deployment?',
+                        ok: 'Approve Deployment',
+                        submitter: 'taha'
+                    )
+                }
+            }
+        }
+
+        // 9. Deploy
+        stage('Deploy') {
+            steps {
+                sh '''
+                    echo "Deploying GreenX Backend..."
+
+                    docker service update \
+                        --with-registry-auth \
+                        --image $BACKEND_IMAGE:$BUILD_NUMBER \
+                        greenx_backend
+
+                    echo "Deploying GreenX Frontend..."
+
+                    docker service update \
+                        --with-registry-auth \
+                        --image $FRONTEND_IMAGE:$BUILD_NUMBER \
+                        greenx_frontend
+                '''
+            }
         }
     }
-}
-        
-stage('Trivy Image Scan') {
-    steps {
-        sh '''
-            docker run --rm \
-                -v /var/run/docker.sock:/var/run/docker.sock \
-                -v trivy-cache:/root/.cache/ \
-                -v /opt/trivy-templates:/templates:ro \
-                -v /var/lib/docker/volumes/jenkins_home/_data:/jenkins_home \
-                aquasec/trivy:latest image \
-                --format template \
-                --template "@/templates/html.tpl" \
-                --output "/jenkins_home/workspace/GreenX-CI/trivy-backend.html" \
-                --severity HIGH,CRITICAL \
-                --exit-code 0 \
-                tahadevelopers/greenx-backend:${BUILD_NUMBER}
 
-            docker run --rm \
-                -v /var/run/docker.sock:/var/run/docker.sock \
-                -v trivy-cache:/root/.cache/ \
-                -v /opt/trivy-templates:/templates:ro \
-                -v /var/lib/docker/volumes/jenkins_home/_data:/jenkins_home \
-                aquasec/trivy:latest image \
-                --format template \
-                --template "@/templates/html.tpl" \
-                --output "/jenkins_home/workspace/GreenX-CI/trivy-frontend.html" \
-                --severity HIGH,CRITICAL \
-                --exit-code 0 \
-                tahadevelopers/greenx-frontend:${BUILD_NUMBER}
-        '''
-    }
-}
+    // 10. Post Actions
+    post {
 
-
-
-stage('Docker Push') {
-    steps {
-        withCredentials([
-            usernamePassword(
-                credentialsId: 'dockerhubcred',
-                usernameVariable: 'DOCKER_USER',
-                passwordVariable: 'DOCKER_PASS'
+        success {
+            emailext(
+                subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
+                body: """
+                    <h2>GreenX Pipeline Successful!</h2>
+                    <p>Project: GreenX</p>
+                    <p>Build Number: ${BUILD_NUMBER}</p>
+                    <p>Status: SUCCESS</p>
+                    <p>Security Scans: Completed</p>
+                    <p>Deployment: Successful</p>
+                    <p>SonarQube and Trivy HTML reports are attached.</p>
+                    <p>Build URL: ${BUILD_URL}</p>
+                """,
+                to: "${EMAIL_TO}",
+                mimeType: 'text/html',
+                attachmentsPattern: 'sonarqube-report.html,trivy-backend.html,trivy-frontend.html'
             )
-        ]) {
-            sh '''
-                echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
-
-                docker push tahadevelopers/greenx-backend:${BUILD_NUMBER}
-
-                docker push tahadevelopers/greenx-frontend:${BUILD_NUMBER}
-
-                docker logout
-            '''
         }
-    }
-}
 
-
-        
-stage('Manual Approval') {
-    steps {
-        timeout(time: 10, unit: 'MINUTES') {
-            input(
-                message: 'Do you approve GreenX deployment?',
-                ok: 'Approve Deployment',
-                submitter: 'taha'
+        failure {
+            emailext(
+                subject: "FAILED: ${JOB_NAME} #${BUILD_NUMBER}",
+                body: """
+                    <h2>GreenX Pipeline Failed!</h2>
+                    <p>Build Number: ${BUILD_NUMBER}</p>
+                    <p>Status: FAILURE</p>
+                    <p>Build URL: ${BUILD_URL}</p>
+                """,
+                to: "${EMAIL_TO}",
+                mimeType: 'text/html'
             )
         }
     }
-}
-
-
-     stage('Deploy') {
-    steps {
-        sh '''
-            echo "Deploying GreenX Backend..."
-            docker service update \
-                --with-registry-auth \
-                --image tahadevelopers/greenx-backend:${BUILD_NUMBER} \
-                greenx_backend
-
-            echo "Deploying GreenX Frontend..."
-            docker service update \
-                --with-registry-auth \
-                --image tahadevelopers/greenx-frontend:${BUILD_NUMBER} \
-                greenx_frontend
-        '''
-    }
-}   
-
-
-
-    }
-
-    
-post {
-    success {
-    emailext(
-        subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
-        body: """
-            <h2>GreenX Pipeline Successful!</h2>
-            <p>Project: GreenX</p>
-            <p>Build Number: ${BUILD_NUMBER}</p>
-            <p>Status: SUCCESS</p>
-            <p>Security Scans: Completed</p>
-            <p>Deployment: Successful</p>
-            <p>SonarQube and Trivy HTML reports are attached.</p>
-            <p>Build URL: ${BUILD_URL}</p>
-        """,
-        to: 'itfati07@gmail.com',
-        attachmentsPattern: 'sonarqube-report.html,trivy-backend.html,trivy-frontend.html',
-        mimeType: 'text/html'
-    )
-}
-
-    failure {
-        emailext(
-            subject: "FAILED: ${JOB_NAME} #${BUILD_NUMBER}",
-            body: """
-                <h3>GreenX Pipeline Failed</h3>
-                <p>Build: ${BUILD_NUMBER}</p>
-                <p>Status: FAILURE</p>
-                <p>Build URL: ${BUILD_URL}</p>
-            """,
-            to: 'YOUR_EMAIL@gmail.com'
-        )
-    }
-}
 }
