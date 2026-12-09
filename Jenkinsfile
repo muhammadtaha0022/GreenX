@@ -113,6 +113,22 @@ stage('Manual Approval') {
 }
 
 
-        
+     stage('Deploy') {
+    steps {
+        sh '''
+            echo "Deploying GreenX Backend..."
+            docker service update \
+                --with-registry-auth \
+                --image tahadevelopers/greenx-backend:${BUILD_NUMBER} \
+                greenx_backend
+
+            echo "Deploying GreenX Frontend..."
+            docker service update \
+                --with-registry-auth \
+                --image tahadevelopers/greenx-frontend:${BUILD_NUMBER} \
+                greenx_frontend
+        '''
+    }
+}   
     }
 }
