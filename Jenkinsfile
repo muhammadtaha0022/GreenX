@@ -187,38 +187,58 @@ PY
         }
 
         // 8. Manual Approval
-        stage('Manual Approval') {
-            steps {
-                timeout(time: 10, unit: 'MINUTES') {
-                    input(
-                        message: 'Do you approve GreenX deployment?',
-                        ok: 'Approve Deployment',
-                        submitter: 'taha'
-                    )
-                }
-            }
+stage('Manual Approval') {
+    steps {
+        timeout(time: 10, unit: 'MINUTES') {
+            input(
+                message: "Approve deployment of tag: ${params.DEPLOY_TAG}?",
+                ok: 'Approve Deployment',
+                submitter: 'taha'
+            )
         }
-
+    }
+}
         // 9. Deploy
-        stage('Deploy') {
-            steps {
-                sh '''
-                    echo "Deploying GreenX Backend..."
-
-                    docker service update \
-                        --with-registry-auth \
-                        --image $BACKEND_IMAGE:$BUILD_NUMBER \
-                        greenx_backend
-
-                    echo "Deploying GreenX Frontend..."
-
-                    docker service update \
-                        --with-registry-auth \
-                        --image $FRONTEND_IMAGE:$BUILD_NUMBER \
-                        greenx_frontend
-                '''
+      stage('Deploy') {
+    steps {
+        script {
+            if (!params.DEPLOY_TAG?.trim()) {
+                error('Deployment tag cannot be empty')
             }
         }
+
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'dockerhubcred',
+                usernameVariable: 'DOCKER_USER',
+                passwordVariable: 'DOCKER_PASS'
+            )
+        ]) {
+            sh '''
+                set +x
+
+                echo "$DOCKER_PASS" | docker login \
+                    -u "$DOCKER_USER" \
+                    --password-stdin
+
+                docker pull tahadevelopers/greenx-backend:${DEPLOY_TAG}
+                docker pull tahadevelopers/greenx-frontend:${DEPLOY_TAG}
+
+                docker service update \
+                    --with-registry-auth \
+                    --image tahadevelopers/greenx-backend:${DEPLOY_TAG} \
+                    greenx_backend
+
+                docker service update \
+                    --with-registry-auth \
+                    --image tahadevelopers/greenx-frontend:${DEPLOY_TAG} \
+                    greenx_frontend
+
+                docker logout
+            '''
+        }
+    }
+}
     }
 
     // 10. Post Actions
