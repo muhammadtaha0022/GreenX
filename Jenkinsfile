@@ -100,5 +100,19 @@ stage('Docker Push') {
 
 
         
+stage('Manual Approval') {
+    steps {
+        timeout(time: 10, unit: 'MINUTES') {
+            input(
+                message: 'Do you approve GreenX deployment?',
+                ok: 'Approve Deployment',
+                submitter: 'taha'
+            )
+        }
+    }
+}
+
+
+        
     }
 }
