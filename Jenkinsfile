@@ -47,26 +47,99 @@ pipeline {
         }
 
 
+
+
+        stage('SonarQube HTML Report') {
+    steps {
+        withCredentials([
+            string(
+                credentialsId: 'sonarqube-token',
+                variable: 'SONAR_TOKEN'
+            )
+        ]) {
+            sh '''
+                curl --fail --silent --show-error \
+                    -u "$SONAR_TOKEN:" \
+                    "http://54.234.134.239:9000/api/measures/component?component=GreenX&metricKeys=bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density,ncloc" \
+                    -o sonar-report.json
+
+                python3 - <<'PY'
+import json
+from html import escape
+
+data = json.load(open("sonar-report.json"))
+measures = {
+    item["metric"]: item.get("value", "N/A")
+    for item in data["component"]["measures"]
+}
+
+labels = {
+    "bugs": "Bugs",
+    "vulnerabilities": "Vulnerabilities",
+    "code_smells": "Code Smells",
+    "coverage": "Code Coverage (%)",
+    "duplicated_lines_density": "Duplicated Lines (%)",
+    "ncloc": "Lines of Code"
+}
+
+rows = "".join(
+    f"<tr><td>{label}</td><td>{escape(str(measures.get(key, 'N/A')))}</td></tr>"
+    for key, label in labels.items()
+)
+
+report = f"""<!DOCTYPE html>
+<html>
+<head>
+<title>GreenX SonarQube Report</title>
+<style>
+body {{font-family:Arial;margin:40px;background:#f4f6f8}}
+table {{border-collapse:collapse;width:100%;background:white}}
+th,td {{padding:14px;border:1px solid #ddd;text-align:left}}
+th {{background:#243447;color:white}}
+</style>
+</head>
+<body>
+<h1>GreenX SonarQube Analysis Report</h1>
+<table>
+<tr><th>Metric</th><th>Value</th></tr>
+{rows}
+</table>
+</body>
+</html>"""
+
+with open("sonarqube-report.html", "w") as file:
+    file.write(report)
+PY
+            '''
+        }
+    }
+}
         
 stage('Trivy Image Scan') {
     steps {
         sh '''
-            echo "Scanning Backend Image..."
-
             docker run --rm \
                 -v /var/run/docker.sock:/var/run/docker.sock \
                 -v trivy-cache:/root/.cache/ \
+                -v /opt/trivy-templates:/templates:ro \
+                -v /var/lib/docker/volumes/jenkins_home/_data:/jenkins_home \
                 aquasec/trivy:latest image \
+                --format template \
+                --template "@/templates/html.tpl" \
+                --output "/jenkins_home/workspace/GreenX-CI/trivy-backend.html" \
                 --severity HIGH,CRITICAL \
                 --exit-code 0 \
                 tahadevelopers/greenx-backend:${BUILD_NUMBER}
 
-            echo "Scanning Frontend Image..."
-
             docker run --rm \
                 -v /var/run/docker.sock:/var/run/docker.sock \
                 -v trivy-cache:/root/.cache/ \
+                -v /opt/trivy-templates:/templates:ro \
+                -v /var/lib/docker/volumes/jenkins_home/_data:/jenkins_home \
                 aquasec/trivy:latest image \
+                --format template \
+                --template "@/templates/html.tpl" \
+                --output "/jenkins_home/workspace/GreenX-CI/trivy-frontend.html" \
                 --severity HIGH,CRITICAL \
                 --exit-code 0 \
                 tahadevelopers/greenx-frontend:${BUILD_NUMBER}
