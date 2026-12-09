@@ -4,6 +4,7 @@ pipeline {
 
     environment {
         DOCKER_BUILDKIT = '1'
+        SCANNER_HOME = tool 'sonar-scanner'
     }
 
     stages {
@@ -31,20 +32,18 @@ pipeline {
             }
         }
 
-       
-stage('SonarQube Analysis') {
-    steps {
-        withSonarQubeEnv('SonarQube') {
-            sh '''
-                $SCANNER_HOME/bin/sonar-scanner \
-                -Dsonar.projectKey=GreenX \
-                -Dsonar.projectName=GreenX \
-                -Dsonar.sources=GreenX_DCS_Assesment_Tool_Backend,greenX-assessment-tool-frontend/src \
-                -Dsonar.exclusions=**/node_modules/**,**/build/**,**/__pycache__/**
-            '''
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        $SCANNER_HOME/bin/sonar-scanner \
+                        -Dsonar.projectKey=GreenX \
+                        -Dsonar.projectName=GreenX \
+                        -Dsonar.sources=GreenX_DCS_Assesment_Tool_Backend,greenX-assessment-tool-frontend/src \
+                        -Dsonar.exclusions=**/node_modules/**,**/build/**,**/__pycache__/**
+                    '''
+                }
+            }
         }
-    }
-}
-
     }
 }
