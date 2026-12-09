@@ -45,5 +45,34 @@ pipeline {
                 }
             }
         }
+
+
+        
+stage('Trivy Image Scan') {
+    steps {
+        sh '''
+            echo "Scanning Backend Image..."
+
+            docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                aquasec/trivy:latest image \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                tahadevelopers/greenx-backend:${BUILD_NUMBER}
+
+            echo "Scanning Frontend Image..."
+
+            docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                aquasec/trivy:latest image \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                tahadevelopers/greenx-frontend:${BUILD_NUMBER}
+        '''
+    }
+}
+
     }
 }
