@@ -74,5 +74,31 @@ stage('Trivy Image Scan') {
     }
 }
 
+
+
+stage('Docker Push') {
+    steps {
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'dockerhubcred',
+                usernameVariable: 'DOCKER_USER',
+                passwordVariable: 'DOCKER_PASS'
+            )
+        ]) {
+            sh '''
+                echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                docker push tahadevelopers/greenx-backend:${BUILD_NUMBER}
+
+                docker push tahadevelopers/greenx-frontend:${BUILD_NUMBER}
+
+                docker logout
+            '''
+        }
+    }
+}
+
+
+        
     }
 }
