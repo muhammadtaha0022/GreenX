@@ -133,6 +133,9 @@ stage('Manual Approval') {
 
 
 
+    }
+
+    
 post {
     success {
         emailext(
@@ -160,5 +163,4 @@ post {
         )
     }
 }
-    }
 }
