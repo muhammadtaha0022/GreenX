@@ -133,7 +133,7 @@ stage('Manual Approval') {
 
 
 
-        post {
+post {
     success {
         emailext(
             subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
