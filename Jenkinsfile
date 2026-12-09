@@ -211,17 +211,23 @@ stage('Manual Approval') {
     
 post {
     success {
-        emailext(
-            subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
-            body: """
-                <h3>GreenX Pipeline Successful</h3>
-                <p>Build: ${BUILD_NUMBER}</p>
-                <p>Status: SUCCESS</p>
-                <p>Build URL: ${BUILD_URL}</p>
-            """,
-            to: 'YOUR_EMAIL@gmail.com'
-        )
-    }
+    emailext(
+        subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
+        body: """
+            <h2>GreenX Pipeline Successful!</h2>
+            <p>Project: GreenX</p>
+            <p>Build Number: ${BUILD_NUMBER}</p>
+            <p>Status: SUCCESS</p>
+            <p>Security Scans: Completed</p>
+            <p>Deployment: Successful</p>
+            <p>SonarQube and Trivy HTML reports are attached.</p>
+            <p>Build URL: ${BUILD_URL}</p>
+        """,
+        to: 'itfati07@gmail.com',
+        attachmentsPattern: 'sonarqube-report.html,trivy-backend.html,trivy-frontend.html',
+        mimeType: 'text/html'
+    )
+}
 
     failure {
         emailext(
