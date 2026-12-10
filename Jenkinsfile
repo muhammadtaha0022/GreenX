@@ -88,39 +88,41 @@ pipeline {
         }
 
         // 6. Trivy Image Scan
-        stage('Trivy Image Scan') {
-            steps {
-                sh '''
-                    mkdir -p reports
+      
+stage('Trivy Image Scan') {
+    steps {
+        sh '''
+            mkdir -p "$WORKSPACE/reports"
 
-                    docker run --rm \
-                        -v /var/run/docker.sock:/var/run/docker.sock \
-                        -v trivy-cache:/root/.cache/ \
-                        -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                        -v "$WORKSPACE:/reports" \
-                        aquasec/trivy:latest image \
-                        --format template \
-                        --template "@/templates/html.tpl" \
-                        --output /reports/reports/trivy-backend.html \
-                        --severity HIGH,CRITICAL \
-                        --exit-code 0 \
-                        $BACKEND_IMAGE:$BUILD_NUMBER
+            docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
+                -v "$WORKSPACE:/reports" \
+                aquasec/trivy:latest image \
+                --format template \
+                --template "@/templates/html.tpl" \
+                --output /reports/reports/trivy-backend.html \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                $BACKEND_IMAGE:$BUILD_NUMBER
 
-                    docker run --rm \
-                        -v /var/run/docker.sock:/var/run/docker.sock \
-                        -v trivy-cache:/root/.cache/ \
-                        -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                        -v "$WORKSPACE:/reports" \
-                        aquasec/trivy:latest image \
-                        --format template \
-                        --template "@/templates/html.tpl" \
-                        --output /reports/reports/trivy-frontend.html \
-                        --severity HIGH,CRITICAL \
-                        --exit-code 0 \
-                        $FRONTEND_IMAGE:$BUILD_NUMBER
-                '''
-            }
-        }
+            docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
+                -v "$WORKSPACE:/reports" \
+                aquasec/trivy:latest image \
+                --format template \
+                --template "@/templates/html.tpl" \
+                --output /reports/reports/trivy-frontend.html \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                $FRONTEND_IMAGE:$BUILD_NUMBER
+        '''
+    }
+}
+
 
         // 7. SonarQube HTML Report
         stage('SonarQube HTML Report') {
