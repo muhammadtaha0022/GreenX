@@ -1,5 +1,14 @@
+
 pipeline {
     agent any
+
+    parameters {
+        string(
+            name: 'DEPLOY_TAG',
+            defaultValue: '',
+            description: 'Enter the Docker image tag to deploy, e.g. Jenkins BUILD_NUMBER'
+        )
+    }
 
     environment {
         // Credentials
@@ -15,9 +24,8 @@ pipeline {
         SONAR_HOST_URL = 'http://54.234.134.239:9000'
         SONAR_PROJECT_KEY = 'GreenX'
 
-        // Reports
+        // Trivy HTML Template
         TRIVY_TEMPLATE_HOST = '/opt/trivy-templates'
-        JENKINS_WORKSPACE_HOST = '/var/lib/docker/volumes/jenkins_home/_data/workspace/GreenX-CI'
 
         // Email
         EMAIL_TO = 'itfati07@gmail.com'
@@ -59,17 +67,16 @@ pipeline {
             }
         }
 
-
-
-stage('Quality Gate') {
-    steps {
-        timeout(time: 5, unit: 'MINUTES') {
-            waitForQualityGate abortPipeline: true
+        // 4. Quality Gate
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
         }
-    }
-}
-        
-        // 4. Docker Build
+
+        // 5. Docker Build
         stage('Docker Build') {
             steps {
                 sh '''
@@ -80,19 +87,21 @@ stage('Quality Gate') {
             }
         }
 
-        // 5. Trivy Image Scan
+        // 6. Trivy Image Scan
         stage('Trivy Image Scan') {
             steps {
                 sh '''
+                    mkdir -p reports
+
                     docker run --rm \
                         -v /var/run/docker.sock:/var/run/docker.sock \
                         -v trivy-cache:/root/.cache/ \
                         -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                        -v "$JENKINS_WORKSPACE_HOST:/reports" \
+                        -v "$WORKSPACE:/reports" \
                         aquasec/trivy:latest image \
                         --format template \
                         --template "@/templates/html.tpl" \
-                        --output /reports/trivy-backend.html \
+                        --output /reports/reports/trivy-backend.html \
                         --severity HIGH,CRITICAL \
                         --exit-code 0 \
                         $BACKEND_IMAGE:$BUILD_NUMBER
@@ -101,11 +110,11 @@ stage('Quality Gate') {
                         -v /var/run/docker.sock:/var/run/docker.sock \
                         -v trivy-cache:/root/.cache/ \
                         -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                        -v "$JENKINS_WORKSPACE_HOST:/reports" \
+                        -v "$WORKSPACE:/reports" \
                         aquasec/trivy:latest image \
                         --format template \
                         --template "@/templates/html.tpl" \
-                        --output /reports/trivy-frontend.html \
+                        --output /reports/reports/trivy-frontend.html \
                         --severity HIGH,CRITICAL \
                         --exit-code 0 \
                         $FRONTEND_IMAGE:$BUILD_NUMBER
@@ -113,7 +122,7 @@ stage('Quality Gate') {
             }
         }
 
-        // 6. SonarQube HTML Report
+        // 7. SonarQube HTML Report
         stage('SonarQube HTML Report') {
             steps {
                 sh '''
@@ -154,10 +163,11 @@ report = f"""<!DOCTYPE html>
 <head>
 <title>GreenX SonarQube Report</title>
 <style>
-body {{font-family:Arial;margin:40px;background:#f4f6f8}}
+body {{font-family:Arial;margin:40px;background:#f4f6f8;color:#243447}}
 table {{border-collapse:collapse;width:100%;background:white}}
 th,td {{padding:14px;border:1px solid #ddd;text-align:left}}
 th {{background:#243447;color:white}}
+tr:nth-child(even) {{background:#f1f5f9}}
 </style>
 </head>
 <body>
@@ -176,7 +186,7 @@ PY
             }
         }
 
-        // 7. Docker Push
+        // 8. Docker Push
         stage('Docker Push') {
             steps {
                 sh '''
@@ -196,94 +206,221 @@ PY
             }
         }
 
-        // 8. Manual Approval
-stage('Manual Approval') {
-    steps {
-        timeout(time: 10, unit: 'MINUTES') {
-            input(
-                message: "Approve deployment of tag: ${params.DEPLOY_TAG}?",
-                ok: 'Approve Deployment',
-                submitter: 'taha'
-            )
-        }
-    }
-}
-        // 9. Deploy
-      stage('Deploy') {
-    steps {
-        script {
-            if (!params.DEPLOY_TAG?.trim()) {
-                error('Deployment tag cannot be empty')
+        // 9. Manual Approval
+        stage('Manual Approval') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    input(
+                        message: "Approve deployment of tag: ${params.DEPLOY_TAG}?",
+                        ok: 'Approve Deployment',
+                        submitter: 'taha'
+                    )
+                }
             }
         }
 
-        withCredentials([
-            usernamePassword(
-                credentialsId: 'dockerhubcred',
-                usernameVariable: 'DOCKER_USER',
-                passwordVariable: 'DOCKER_PASS'
-            )
-        ]) {
-            sh '''
-                set +x
+        // 10. Deploy
+        stage('Deploy') {
+            steps {
+                script {
+                    if (!params.DEPLOY_TAG?.trim()) {
+                        error('Deployment tag cannot be empty')
+                    }
+                }
 
-                echo "$DOCKER_PASS" | docker login \
-                    -u "$DOCKER_USER" \
-                    --password-stdin
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhubcred',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+                    sh '''
+                        set +x
 
-                docker pull tahadevelopers/greenx-backend:${DEPLOY_TAG}
-                docker pull tahadevelopers/greenx-frontend:${DEPLOY_TAG}
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" \
+                            --password-stdin
 
-                docker service update \
-                    --with-registry-auth \
-                    --image tahadevelopers/greenx-backend:${DEPLOY_TAG} \
-                    greenx_backend
+                        docker pull tahadevelopers/greenx-backend:${DEPLOY_TAG}
+                        docker pull tahadevelopers/greenx-frontend:${DEPLOY_TAG}
 
-                docker service update \
-                    --with-registry-auth \
-                    --image tahadevelopers/greenx-frontend:${DEPLOY_TAG} \
-                    greenx_frontend
+                        docker service update \
+                            --with-registry-auth \
+                            --image tahadevelopers/greenx-backend:${DEPLOY_TAG} \
+                            greenx_backend
 
-                docker logout
-            '''
+                        docker service update \
+                            --with-registry-auth \
+                            --image tahadevelopers/greenx-frontend:${DEPLOY_TAG} \
+                            greenx_frontend
+
+                        docker logout
+                    '''
+                }
+            }
         }
     }
-}
-    }
 
-    // 10. Post Actions
+    // 11. Post Actions
     post {
+
+        // Save all reports as Jenkins build artifacts
+        always {
+            archiveArtifacts(
+                artifacts: 'sonarqube-report.html,reports/trivy-backend.html,reports/trivy-frontend.html',
+                allowEmptyArchive: true,
+                fingerprint: true
+            )
+        }
 
         success {
             emailext(
                 subject: "SUCCESS: ${JOB_NAME} #${BUILD_NUMBER}",
+
                 body: """
-                    <h2>GreenX Pipeline Successful!</h2>
-                    <p>Project: GreenX</p>
-                    <p>Build Number: ${BUILD_NUMBER}</p>
-                    <p>Status: SUCCESS</p>
-                    <p>Security Scans: Completed</p>
-                    <p>Deployment: Successful</p>
-                    <p>SonarQube and Trivy HTML reports are attached.</p>
-                    <p>Build URL: ${BUILD_URL}</p>
+                <html>
+                <body style="font-family:Arial,sans-serif;background:#f4f6f8;padding:20px;color:#243447;">
+
+                    <div style="max-width:700px;margin:auto;background:white;padding:25px;border-radius:8px;">
+
+                        <h2 style="color:#16845b;">GreenX Pipeline Successful!</h2>
+
+                        <p>Your GreenX CI/CD pipeline has completed successfully.</p>
+
+                        <table style="width:100%;border-collapse:collapse;margin:20px 0;">
+                            <tr style="background:#243447;color:white;">
+                                <th style="padding:12px;text-align:left;">Details</th>
+                                <th style="padding:12px;text-align:left;">Result</th>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Project</td>
+                                <td style="padding:12px;border:1px solid #ddd;">GreenX</td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Build Number</td>
+                                <td style="padding:12px;border:1px solid #ddd;">#${BUILD_NUMBER}</td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">SonarQube Quality Gate</td>
+                                <td style="padding:12px;border:1px solid #ddd;color:#16845b;">PASSED</td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Trivy Image Scan</td>
+                                <td style="padding:12px;border:1px solid #ddd;color:#16845b;">COMPLETED</td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Docker Push</td>
+                                <td style="padding:12px;border:1px solid #ddd;color:#16845b;">SUCCESS</td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Deployment</td>
+                                <td style="padding:12px;border:1px solid #ddd;color:#16845b;">SUCCESS</td>
+                            </tr>
+                        </table>
+
+                        <h3 style="color:#243447;">Security & Quality Reports</h3>
+
+                        <table style="width:100%;border-collapse:collapse;">
+                            <tr style="background:#e8eef5;">
+                                <th style="padding:12px;text-align:left;">Report</th>
+                                <th style="padding:12px;text-align:left;">Action</th>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">SonarQube Report</td>
+                                <td style="padding:12px;border:1px solid #ddd;">
+                                    <a href="${BUILD_URL}artifact/sonarqube-report.html">View Report</a>
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Backend Trivy Report</td>
+                                <td style="padding:12px;border:1px solid #ddd;">
+                                    <a href="${BUILD_URL}artifact/reports/trivy-backend.html">View Report</a>
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Frontend Trivy Report</td>
+                                <td style="padding:12px;border:1px solid #ddd;">
+                                    <a href="${BUILD_URL}artifact/reports/trivy-frontend.html">View Report</a>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <p style="margin-top:25px;">
+                            <a href="${BUILD_URL}"
+                               style="background:#243447;color:white;padding:12px 20px;text-decoration:none;border-radius:5px;">
+                               Open Jenkins Build
+                            </a>
+                        </p>
+
+                        <p style="font-size:12px;color:#777;">
+                            GreenX CI/CD Pipeline | Automated Email Notification
+                        </p>
+
+                    </div>
+                </body>
+                </html>
                 """,
+
                 to: "${EMAIL_TO}",
                 mimeType: 'text/html',
-                attachmentsPattern: 'sonarqube-report.html,trivy-backend.html,trivy-frontend.html'
+                attachmentsPattern: 'sonarqube-report.html,reports/trivy-backend.html,reports/trivy-frontend.html'
             )
         }
 
         failure {
             emailext(
                 subject: "FAILED: ${JOB_NAME} #${BUILD_NUMBER}",
+
                 body: """
-                    <h2>GreenX Pipeline Failed!</h2>
-                    <p>Build Number: ${BUILD_NUMBER}</p>
-                    <p>Status: FAILURE</p>
-                    <p>Build URL: ${BUILD_URL}</p>
+                <html>
+                <body style="font-family:Arial,sans-serif;background:#f4f6f8;padding:20px;color:#243447;">
+                    <div style="max-width:650px;margin:auto;background:white;padding:25px;border-radius:8px;">
+
+                        <h2 style="color:#c0392b;">GreenX Pipeline Failed!</h2>
+
+                        <table style="width:100%;border-collapse:collapse;">
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Project</td>
+                                <td style="padding:12px;border:1px solid #ddd;">GreenX</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Build Number</td>
+                                <td style="padding:12px;border:1px solid #ddd;">#${BUILD_NUMBER}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:12px;border:1px solid #ddd;">Status</td>
+                                <td style="padding:12px;border:1px solid #ddd;color:#c0392b;">FAILURE</td>
+                            </tr>
+                        </table>
+
+                        <h3>Available Reports</h3>
+
+                        <ul>
+                            <li><a href="${BUILD_URL}artifact/sonarqube-report.html">SonarQube Report</a></li>
+                            <li><a href="${BUILD_URL}artifact/reports/trivy-backend.html">Backend Trivy Report</a></li>
+                            <li><a href="${BUILD_URL}artifact/reports/trivy-frontend.html">Frontend Trivy Report</a></li>
+                        </ul>
+
+                        <p><a href="${BUILD_URL}">Open Jenkins Build and Console Output</a></p>
+
+                    </div>
+                </body>
+                </html>
                 """,
+
                 to: "${EMAIL_TO}",
-                mimeType: 'text/html'
+                mimeType: 'text/html',
+                attachmentsPattern: 'sonarqube-report.html,reports/trivy-backend.html,reports/trivy-frontend.html'
             )
         }
     }
