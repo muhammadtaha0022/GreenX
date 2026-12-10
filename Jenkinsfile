@@ -89,6 +89,7 @@ pipeline {
 
         // 6. Trivy Image Scan
       
+
 stage('Trivy Image Scan') {
     steps {
         sh '''
@@ -98,30 +99,29 @@ stage('Trivy Image Scan') {
                 -v /var/run/docker.sock:/var/run/docker.sock \
                 -v trivy-cache:/root/.cache/ \
                 -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                -v "$WORKSPACE:/reports" \
                 aquasec/trivy:latest image \
                 --format template \
                 --template "@/templates/html.tpl" \
-                --output /reports/reports/trivy-backend.html \
                 --severity HIGH,CRITICAL \
                 --exit-code 0 \
-                $BACKEND_IMAGE:$BUILD_NUMBER
+                "$BACKEND_IMAGE:$BUILD_NUMBER" \
+                > "$WORKSPACE/reports/trivy-backend.html"
 
             docker run --rm \
                 -v /var/run/docker.sock:/var/run/docker.sock \
                 -v trivy-cache:/root/.cache/ \
                 -v "$TRIVY_TEMPLATE_HOST:/templates:ro" \
-                -v "$WORKSPACE:/reports" \
                 aquasec/trivy:latest image \
                 --format template \
                 --template "@/templates/html.tpl" \
-                --output /reports/reports/trivy-frontend.html \
                 --severity HIGH,CRITICAL \
                 --exit-code 0 \
-                $FRONTEND_IMAGE:$BUILD_NUMBER
+                "$FRONTEND_IMAGE:$BUILD_NUMBER" \
+                > "$WORKSPACE/reports/trivy-frontend.html"
         '''
     }
 }
+
 
 
         // 7. SonarQube HTML Report
